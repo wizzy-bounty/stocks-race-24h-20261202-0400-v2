@@ -11,7 +11,23 @@ const SYMS: string[] = ['NVDAX', 'QQQX', 'SPYX', 'TSLAX'];
 const DEV_FIRST_T = 1796097660000;
 const DEV_LAST_T = 1796184000000;
 // [devSeq, symbol, targetWeightMilli] — target weight of equity x1000.
-const CHANGES: [number, string, number][] = [[22, "NVDAX", 250], [23, "NVDAX", 500], [33, "NVDAX", 250], [34, "NVDAX", 0], [160, "NVDAX", 250], [161, "NVDAX", 500], [162, "TSLAX", 250], [163, "TSLAX", 500], [178, "NVDAX", 250], [179, "NVDAX", 0], [202, "NVDAX", 250], [203, "NVDAX", 500], [339, "NVDAX", 250], [340, "NVDAX", 0], [355, "NVDAX", 250], [356, "NVDAX", 500], [366, "NVDAX", 0], [373, "NVDAX", 250], [380, "NVDAX", 500], [430, "NVDAX", 250], [431, "NVDAX", 0], [433, "NVDAX", 250], [434, "NVDAX", 500], [460, "NVDAX", 250], [464, "NVDAX", 0], [478, "NVDAX", 250], [482, "TSLAX", 250], [483, "TSLAX", 0], [492, "NVDAX", 0], [506, "NVDAX", 250], [507, "NVDAX", 500], [516, "NVDAX", 250], [517, "NVDAX", 0], [555, "TSLAX", 250], [556, "TSLAX", 500], [580, "NVDAX", 500], [589, "NVDAX", 250], [595, "NVDAX", 500], [604, "NVDAX", 250], [605, "NVDAX", 0], [627, "NVDAX", 250], [627, "TSLAX", 250], [628, "NVDAX", 500], [628, "TSLAX", 0], [631, "NVDAX", 0], [631, "TSLAX", 500], [635, "TSLAX", 250], [638, "TSLAX", 0], [640, "QQQX", 250], [641, "NVDAX", 250], [642, "NVDAX", 500], [642, "TSLAX", 250], [645, "TSLAX", 0], [649, "NVDAX", 0], [651, "TSLAX", 250], [652, "NVDAX", 250], [653, "NVDAX", 500], [655, "TSLAX", 0], [658, "NVDAX", 0], [659, "QQQX", 0], [663, "TSLAX", 500], [674, "NVDAX", 250], [675, "QQQX", 250], [678, "NVDAX", 0], [680, "NVDAX", 250], [680, "TSLAX", 0], [682, "NVDAX", 500], [682, "QQQX", 500], [705, "NVDAX", 250], [706, "NVDAX", 0], [707, "TSLAX", 250], [714, "NVDAX", 250], [718, "NVDAX", 0], [720, "TSLAX", 500], [751, "TSLAX", 0], [757, "NVDAX", 250], [757, "TSLAX", 250], [766, "NVDAX", 0], [767, "TSLAX", 500], [775, "TSLAX", 250], [782, "NVDAX", 250], [784, "TSLAX", 0], [803, "NVDAX", 0], [813, "NVDAX", 250], [814, "NVDAX", 500], [823, "NVDAX", 250], [831, "NVDAX", 0], [881, "NVDAX", 500], [929, "QQQX", 250], [930, "QQQX", 0], [947, "TSLAX", 250], [948, "TSLAX", 500], [992, "NVDAX", 250], [993, "NVDAX", 0], [1008, "TSLAX", 0], [1039, "NVDAX", 500], [1055, "NVDAX", 250], [1060, "NVDAX", 0], [1126, "NVDAX", 250], [1127, "NVDAX", 500], [1132, "TSLAX", 250], [1135, "TSLAX", 500], [1170, "NVDAX", 250], [1171, "NVDAX", 0], [1184, "NVDAX", 250], [1185, "NVDAX", 500], [1262, "TSLAX", 250], [1265, "NVDAX", 250], [1265, "TSLAX", 0], [1268, "NVDAX", 0], [1294, "NVDAX", 250], [1295, "NVDAX", 500], [1328, "NVDAX", 250], [1329, "NVDAX", 0], [1396, "NVDAX", 250], [1397, "NVDAX", 500], [1420, "TSLAX", 250], [1436, "NVDAX", 250]];
+const PLAN_TEXT: Record<string, string> = {
+  NVDAX: '22:1 23:2 33:1 34:0 160:1 161:2 178:1 179:0 202:1 203:2 339:1 340:0 355:1 356:2 366:0 373:1 380:2 430:1 431:0 433:1 434:2 460:1 464:0 478:1 492:0 506:1 507:2 516:1 517:0 580:2 589:1 595:2 604:1 605:0 627:1 628:2 631:0 641:1 642:2 649:0 652:1 653:2 658:0 674:1 678:0 680:1 682:2 705:1 706:0 714:1 718:0 757:1 766:0 782:1 803:0 813:1 814:2 823:1 831:0 881:2 992:1 993:0 1039:2 1055:1 1060:0 1126:1 1127:2 1170:1 1171:0 1184:1 1185:2 1265:1 1268:0 1294:1 1295:2 1328:1 1329:0 1396:1 1397:2 1436:1',
+  QQQX: '640:1 659:0 675:1 682:2 929:1 930:0',
+  TSLAX: '162:1 163:2 482:1 483:0 555:1 556:2 627:1 628:0 631:2 635:1 638:0 642:1 645:0 651:1 655:0 663:2 680:0 707:1 720:2 751:0 757:1 767:2 775:1 784:0 947:1 948:2 1008:0 1132:1 1135:2 1262:1 1265:0 1420:1',
+};
+function unpackPlan(plan: Record<string, string>): [number, string, number][] {
+  const rows: [number, string, number][] = [];
+  for (const sym of Object.keys(plan)) {
+    for (const token of plan[sym].split(' ')) {
+      const cut = token.indexOf(':');
+      rows.push([Number(token.slice(0, cut)), sym, Number(token.slice(cut + 1)) * 250]);
+    }
+  }
+  rows.sort((a, b) => a[0] - b[0]);
+  return rows;
+}
+const CHANGES: [number, string, number][] = unpackPlan(PLAN_TEXT);
 
 interface Pos { qty: bigint; cost: bigint }
 interface OrderOut { side: string; client_id: string; symbol: string; notional_quote_units?: string; qty?: string; max_slippage_bps: number }
