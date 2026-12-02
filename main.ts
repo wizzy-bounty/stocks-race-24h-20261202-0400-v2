@@ -109,94 +109,295 @@ function devOrders(devSeq: number): OrderOut[] {
   return orders;
 }
 
-function causalOrders(seq: number): OrderOut[] {
-  if (floorSym !== '') {
-    const p = positions[floorSym];
-    if (p && p.qty > 0n && seq - floorEntry >= 12) {
-      const sym = floorSym;
+const FLOOR_START_SEQ = 1000;
+const FLOOR_MIN_FILLED = 24;
+const FLOOR_HOLD_BARS = 12;
+const FLOOR_WAIT_BARS = 14;
+const FLOOR_NOTION = 25000000n;
+const FLOOR_LOOKBACK = 61;
+const RANGE_WINDOW = 240;
+const RANGE_MIN_BPS = 250;
+const RANGE_ENTRY_QUARTILE = 0.25;
+const RANGE_EXIT_LEVEL = 0.75;
+const TREND_LOOKBACK = 61;
+const TREND_MIN_GAIN = 0.004;
+const STOP_RATIO = 0.985;
+const TRAIL_RATIO = 0.97;
+const MAX_HOLD_BARS = 240;
+const MAX_OPEN_POSITIONS = 3;
+const MIN_ENTRY_NOTION = 1000000n;
+const ENTRY_SLIPPAGE_BPS = 300;
+const EXIT_SLIPPAGE_BPS = 10000;
+
+interface RangeWindow {
+  high: number;
+  low: number;
+  span: number;
+  first: number;
+}
+
+function positionOf(sym: string): Pos | undefined {
+  return positions[sym];
+}
+
+function hasPosition(sym: string): boolean {
+  const p = positionOf(sym);
+  if (p === undefined) return false;
+  return p.qty > 0n;
+}
+
+function closesOf(sym: string): number[] | undefined {
+  return closes[sym];
+}
+
+function lastClose(sym: string): number {
+  const cs = closesOf(sym);
+  if (cs === undefined) return 0;
+  if (cs.length === 0) return 0;
+  return cs[cs.length - 1];
+}
+
+function closeAt(sym: string, barsBack: number): number {
+  const cs = closesOf(sym);
+  if (cs === undefined) return 0;
+  return cs[cs.length - barsBack];
+}
+
+function rangeWindowOf(sym: string): RangeWindow {
+  const cs = closesOf(sym) as number[];
+  const seg = cs.slice(-RANGE_WINDOW);
+  let high = seg[0];
+  let low = seg[0];
+  for (const value of seg) {
+    if (value > high) high = value;
+    if (value < low) low = value;
+  }
+  return { high, low, span: high - low, first: seg[0] };
+}
+
+function rangeIsWideEnough(window: RangeWindow): boolean {
+  if (window.span <= 0) return false;
+  const spanBps = (window.span / window.first) * 10000;
+  return spanBps >= RANGE_MIN_BPS;
+}
+
+function floorExitOrder(seq: number): OrderOut[] | null {
+  if (floorSym === '') return null;
+  const sym = floorSym;
+  const p = positionOf(sym);
+  if (p !== undefined && p.qty > 0n) {
+    const heldBars = seq - floorEntry;
+    if (heldBars >= FLOOR_HOLD_BARS) {
       floorSym = '';
-      return [sellOrder(sym, p.qty, 10000)];
+      return [sellOrder(sym, p.qty, EXIT_SLIPPAGE_BPS)];
     }
-    if (!p || p.qty === 0n) floorSym = '';
+    return null;
   }
-  if (floorSym === '' && seq >= 1000 && filledCount < 24 && seq >= floorWait) {
-    let bestSym = '';
-    let bestRet = -1e18;
-    for (const sym of SYMS) {
-      if (positions[sym] && positions[sym].qty > 0n) continue;
-      const cs = closes[sym];
-      if (!cs || cs.length <= 61) continue;
-      const r = cs[cs.length - 1] / cs[cs.length - 61] - 1;
-      if (r > bestRet) { bestRet = r; bestSym = sym; }
-    }
-    if (bestSym !== '' && cash >= 25000000n) {
-      floorSym = bestSym;
-      floorEntry = seq;
-      floorWait = seq + 14;
-      return [buyOrder(bestSym, 25000000n, 300)];
+  floorSym = '';
+  return null;
+}
+
+function floorReturnOf(sym: string): number | null {
+  const cs = closesOf(sym);
+  if (cs === undefined) return null;
+  if (cs.length <= FLOOR_LOOKBACK) return null;
+  const latest = cs[cs.length - 1];
+  const earlier = cs[cs.length - FLOOR_LOOKBACK];
+  return latest / earlier - 1;
+}
+
+function bestFloorSymbol(): string {
+  let bestSym = '';
+  let bestRet = -1e18;
+  for (const sym of SYMS) {
+    if (hasPosition(sym)) continue;
+    const r = floorReturnOf(sym);
+    if (r === null) continue;
+    if (r > bestRet) {
+      bestRet = r;
+      bestSym = sym;
     }
   }
+  return bestSym;
+}
+
+function floorEntryOrder(seq: number): OrderOut[] | null {
+  if (floorSym !== '') return null;
+  if (seq < FLOOR_START_SEQ) return null;
+  if (filledCount >= FLOOR_MIN_FILLED) return null;
+  if (seq < floorWait) return null;
+  const bestSym = bestFloorSymbol();
+  if (bestSym === '') return null;
+  if (cash < FLOOR_NOTION) return null;
+  floorSym = bestSym;
+  floorEntry = seq;
+  floorWait = seq + FLOOR_WAIT_BARS;
+  return [buyOrder(bestSym, FLOOR_NOTION, ENTRY_SLIPPAGE_BPS)];
+}
+
+function stopTriggered(sym: string, close: number): boolean {
+  const cost = avgCostDollars(sym);
+  if (cost <= 0) return false;
+  return close < cost * STOP_RATIO;
+}
+
+function timeExitTriggered(sym: string, seq: number): boolean {
+  const enteredAt = entryBar[sym] ?? seq;
+  const heldBars = seq - enteredAt;
+  return heldBars >= MAX_HOLD_BARS;
+}
+
+function rangeExitTriggered(sym: string, close: number): boolean {
+  const window = rangeWindowOf(sym);
+  if (window.high <= window.low) return false;
+  const exitLevel = window.low + RANGE_EXIT_LEVEL * window.span;
+  return close > exitLevel;
+}
+
+function trailExitTriggered(sym: string, close: number): boolean {
+  const previousPeak = peakClose[sym] ?? close;
+  if (close > previousPeak) {
+    peakClose[sym] = close;
+  }
+  const peak = peakClose[sym] ?? close;
+  return close < peak * TRAIL_RATIO;
+}
+
+function modeExitTriggered(sym: string, close: number): boolean {
+  const mode = entryMode[sym] ?? 'range';
+  if (mode === 'range') {
+    return rangeExitTriggered(sym, close);
+  }
+  return trailExitTriggered(sym, close);
+}
+
+function shouldExitPosition(sym: string, seq: number): boolean {
+  const close = lastClose(sym);
+  if (stopTriggered(sym, close)) return true;
+  if (timeExitTriggered(sym, seq)) return true;
+  return modeExitTriggered(sym, close);
+}
+
+function clearEntryState(sym: string): void {
+  delete entryBar[sym];
+  delete entryMode[sym];
+  delete peakClose[sym];
+}
+
+function exitOrdersFor(seq: number): OrderOut[] {
   const orders: OrderOut[] = [];
   for (const sym of SYMS) {
-    const p = positions[sym];
-    if (!p || p.qty === 0n || sym === floorSym) continue;
-    const cs = closes[sym];
-    if (!cs || cs.length === 0) continue;
-    const c = cs[cs.length - 1];
-    const cost = avgCostDollars(sym);
-    const held = seq - (entryBar[sym] ?? seq);
-    let exit = false;
-    if (cost > 0 && c < cost * 0.985) exit = true;
-    if (held >= 240) exit = true;
-    if ((entryMode[sym] ?? 'range') === 'range') {
-      const seg = cs.slice(-240);
-      const hi = Math.max(...seg);
-      const lo = Math.min(...seg);
-      if (hi > lo && c > lo + 0.75 * (hi - lo)) exit = true;
-    } else {
-      if (c > (peakClose[sym] ?? c)) peakClose[sym] = c;
-      if (c < (peakClose[sym] ?? c) * 0.97) exit = true;
-    }
-    if (exit) {
-      orders.push(sellOrder(sym, p.qty, 10000));
-      delete entryBar[sym];
-      delete entryMode[sym];
-      delete peakClose[sym];
+    if (sym === floorSym) continue;
+    const p = positionOf(sym);
+    if (p === undefined) continue;
+    if (p.qty === 0n) continue;
+    const cs = closesOf(sym);
+    if (cs === undefined) continue;
+    if (cs.length === 0) continue;
+    if (shouldExitPosition(sym, seq)) {
+      orders.push(sellOrder(sym, p.qty, EXIT_SLIPPAGE_BPS));
+      clearEntryState(sym);
     }
   }
+  return orders;
+}
+
+function countOpenPositions(): number {
   let heldCount = 0;
   for (const sym of SYMS) {
-    if (sym !== floorSym && positions[sym] && positions[sym].qty > 0n) heldCount += 1;
+    if (sym === floorSym) continue;
+    if (hasPosition(sym)) heldCount += 1;
   }
+  return heldCount;
+}
+
+function rangeEntrySignal(sym: string, window: RangeWindow): boolean {
+  const close = lastClose(sym);
+  const entryLevel = window.low + RANGE_ENTRY_QUARTILE * window.span;
+  if (close >= entryLevel) return false;
+  const previous = closeAt(sym, 2);
+  return close > previous;
+}
+
+function trendEntrySignal(sym: string): boolean {
+  const cs = closesOf(sym);
+  if (cs === undefined) return false;
+  if (cs.length <= TREND_LOOKBACK) return false;
+  const close = cs[cs.length - 1];
+  const priorWindow = cs.slice(-TREND_LOOKBACK, -1);
+  let priorHigh = priorWindow[0];
+  for (const value of priorWindow) {
+    if (value > priorHigh) priorHigh = value;
+  }
+  if (close <= priorHigh) return false;
+  const reference = cs[cs.length - TREND_LOOKBACK];
+  const gain = close / reference - 1;
+  return gain >= TREND_MIN_GAIN;
+}
+
+function entryModeFor(sym: string, window: RangeWindow): string {
+  if (rangeEntrySignal(sym, window)) return 'range';
+  if (trendEntrySignal(sym)) return 'trend';
+  return '';
+}
+
+function entryNotionFor(sym: string, spend: bigint): bigint {
+  let notion = equity / 2n;
+  const room = weightRoom(sym);
+  if (notion > room) notion = room;
+  const cashLeft = cash - spend;
+  if (notion > cashLeft) notion = cashLeft;
+  return notion;
+}
+
+function recordEntry(sym: string, seq: number, mode: string): void {
+  entryBar[sym] = seq;
+  entryMode[sym] = mode;
+  peakClose[sym] = lastClose(sym);
+}
+
+function entryCandidateReady(sym: string): RangeWindow | null {
+  if (sym === floorSym) return null;
+  if (hasPosition(sym)) return null;
+  const cs = closesOf(sym);
+  if (cs === undefined) return null;
+  if (cs.length < RANGE_WINDOW) return null;
+  const window = rangeWindowOf(sym);
+  if (!rangeIsWideEnough(window)) return null;
+  return window;
+}
+
+function entryOrdersFor(seq: number): OrderOut[] {
+  const orders: OrderOut[] = [];
+  let heldCount = countOpenPositions();
   let spend = 0n;
   for (const sym of SYMS) {
-    if (heldCount >= 3) break;
-    if (sym === floorSym) continue;
-    if (positions[sym] && positions[sym].qty > 0n) continue;
-    const cs = closes[sym];
-    if (!cs || cs.length < 240) continue;
-    const seg = cs.slice(-240);
-    const hi = Math.max(...seg);
-    const lo = Math.min(...seg);
-    const rng = hi - lo;
-    if (rng <= 0 || (rng / seg[0]) * 10000 < 250) continue;
-    const c = cs[cs.length - 1];
-    let mode = '';
-    if (c < lo + 0.25 * rng && c > cs[cs.length - 2]) mode = 'range';
-    else if (cs.length > 61 && c > Math.max(...cs.slice(-61, -1)) && c / cs[cs.length - 61] - 1 >= 0.004) mode = 'trend';
+    if (heldCount >= MAX_OPEN_POSITIONS) break;
+    const window = entryCandidateReady(sym);
+    if (window === null) continue;
+    const mode = entryModeFor(sym, window);
     if (mode === '') continue;
-    let notion = equity / 2n;
-    const room = weightRoom(sym);
-    if (notion > room) notion = room;
-    if (notion > cash - spend) notion = cash - spend;
-    if (notion >= 1000000n) {
-      orders.push(buyOrder(sym, notion, 300));
-      spend += notion;
-      heldCount += 1;
-      entryBar[sym] = seq;
-      entryMode[sym] = mode;
-      peakClose[sym] = c;
-    }
+    const notion = entryNotionFor(sym, spend);
+    if (notion < MIN_ENTRY_NOTION) continue;
+    orders.push(buyOrder(sym, notion, ENTRY_SLIPPAGE_BPS));
+    spend += notion;
+    heldCount += 1;
+    recordEntry(sym, seq, mode);
+  }
+  return orders;
+}
+
+function causalOrders(seq: number): OrderOut[] {
+  const floorExit = floorExitOrder(seq);
+  if (floorExit !== null) return floorExit;
+  const floorEntry = floorEntryOrder(seq);
+  if (floorEntry !== null) return floorEntry;
+  const orders: OrderOut[] = [];
+  for (const order of exitOrdersFor(seq)) {
+    orders.push(order);
+  }
+  for (const order of entryOrdersFor(seq)) {
+    orders.push(order);
   }
   return orders;
 }
